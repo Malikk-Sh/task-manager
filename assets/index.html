@@ -1,0 +1,687 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Диспетчер задач</title>
+<style>
+:root{--bg:#1c1c1c;--card:#272727;--line:#3a3a3a;--text:#f2f2f2;--dim:#9d9d9d;--cpu:#60cdff;--mem:#b98cff;--gpu:#6ccb5f;--net:#e8a85c;--bat:#f5d15c;--hot:#ff7b6b}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;background:var(--bg);color:var(--text);font:14px/1.35 system-ui,sans-serif;overflow:hidden}
+body{display:flex;flex-direction:column}
+header{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line)}
+header h1{font-size:16px;font-weight:600;flex:1}
+.dot{display:inline-block;width:8px;height:8px;border-radius:4px;background:var(--hot);margin-left:6px;vertical-align:middle}
+.dot.ok{background:var(--gpu)}
+button,select,input{font:inherit;color:var(--text);background:#333;border:1px solid var(--line);border-radius:6px;padding:7px 10px;outline:none}
+button:active{background:#444}
+button.on{border-color:var(--cpu);color:var(--cpu)}
+button.danger{background:#5a2622;border-color:#8a3a33}
+button:disabled{opacity:.4}
+#banner{display:none;padding:10px 12px;background:#3d3320;border-bottom:1px solid #6b5a2a}
+#banner p{margin-bottom:8px}
+main{flex:1;overflow-y:auto;overflow-x:hidden;padding:10px 10px 20px}
+nav{display:flex;border-top:1px solid var(--line);background:#202020}
+nav button{flex:1;background:none;border:0;border-radius:0;padding:14px 2px;font-size:12px;color:var(--dim);border-top:2px solid transparent}
+nav button.on{color:var(--cpu);border-top-color:var(--cpu)}
+.tab{display:none}.tab.on{display:block}
+.chips{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:8px}
+.chip{background:var(--card);border-radius:8px;padding:6px;text-align:center}
+.chip small{display:block;color:var(--dim);font-size:11px}
+.chip b{font-size:17px;font-weight:600}
+.tools{display:flex;gap:6px;margin-bottom:8px}
+.tools input{flex:1;min-width:0}
+.tools button{padding:7px 8px;font-size:12px}
+.sec{display:flex;justify-content:space-between;padding:12px 4px 6px;color:var(--cpu);font-weight:600}
+.item{border-bottom:1px solid #2c2c2c}
+.row{display:grid;grid-template-columns:30px 1fr 58px 74px;gap:8px;align-items:center;padding:6px 2px;min-height:46px}
+.row img,.row .noicon{width:30px;height:30px;border-radius:8px}
+.noicon{background:#333;display:flex;align-items:center;justify-content:center;color:var(--dim);font-size:13px}
+.name{min-width:0}
+.name div,.name small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
+.name small{color:var(--dim);font-size:11px}
+.val{text-align:right;font-variant-numeric:tabular-nums;font-size:13px;padding:7px 4px;border-radius:4px}
+.details{padding:4px 4px 10px;background:#222}
+.actions{display:flex;gap:6px;flex-wrap:wrap;padding:4px 0 8px}
+.proc{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center;padding:5px 0;border-top:1px solid #303030}
+.proc .p1{word-break:break-all;font-size:12px}
+.proc .p2{color:var(--dim);font-size:11px}
+.proc button{font-size:11px;padding:5px 8px}
+.note{color:var(--dim);font-size:12px;padding:8px 4px}
+.card{background:var(--card);border-radius:10px;padding:12px;margin-bottom:10px}
+.head{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px}
+.head h2{font-size:15px;font-weight:600}
+.head b{font-size:22px;font-weight:600;font-variant-numeric:tabular-nums}
+canvas{display:block;width:100%;height:100px;border:1px solid var(--line);border-radius:4px}
+.cores{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:8px}
+.core canvas{height:40px}
+.core small{display:block;color:var(--dim);font-size:10px;white-space:nowrap}
+.kv{display:flex;justify-content:space-between;gap:12px;padding:4px 0;font-size:13px}
+.kv span:first-child{color:var(--dim)}
+.kv span:last-child{text-align:right;word-break:break-word;font-variant-numeric:tabular-nums}
+.bar{display:flex;height:10px;border-radius:5px;overflow:hidden;background:#3a3a3a;margin:8px 0}
+.bar i{display:block;height:100%}
+details summary{padding:6px 0;color:var(--cpu)}
+ol{padding-left:18px}ol li{margin-bottom:6px}
+#modal{display:none;position:fixed;inset:0;background:rgba(0,0,0,.65);align-items:center;justify-content:center;padding:16px;z-index:5}
+#modal .box{background:#2b2b2b;border-radius:12px;padding:16px;max-height:80vh;width:100%;display:flex;flex-direction:column;gap:12px}
+#modal pre{overflow:auto;font-size:10px;line-height:1.3;white-space:pre}
+#modal pre.plain{font:13px/1.4 system-ui,sans-serif;white-space:pre-wrap;color:var(--dim)}
+#modal .btns{display:flex;justify-content:flex-end;gap:8px}
+#toast{position:fixed;left:12px;right:12px;bottom:64px;background:#404040;border-radius:8px;padding:10px 12px;display:none;z-index:6}
+</style>
+</head>
+<body>
+<header>
+  <h1>Диспетчер задач<span class="dot" id="dot"></span></h1>
+  <select id="interval" aria-label="Частота обновления">
+    <option value="1000">1 с</option><option value="2000" selected>2 с</option><option value="5000">5 с</option>
+  </select>
+  <button id="pause">Пауза</button>
+</header>
+<div id="banner"></div>
+<main id="main">
+  <section class="tab on" id="tab-procs">
+    <div class="chips">
+      <div class="chip"><small>ЦП</small><b id="cCpu">—</b></div>
+      <div class="chip"><small>Память</small><b id="cMem">—</b></div>
+      <div class="chip"><small>ГП</small><b id="cGpu">—</b></div>
+      <div class="chip"><small id="cTempName">Темп.</small><b id="cTemp">—</b></div>
+    </div>
+    <div class="tools">
+      <input id="search" type="search" placeholder="Поиск">
+      <button data-sort="cpu" class="on">ЦП</button>
+      <button data-sort="mem">Память</button>
+      <button data-sort="name">Имя</button>
+    </div>
+    <div id="procs"></div>
+  </section>
+
+  <section class="tab" id="tab-perf">
+    <div class="card">
+      <div class="head"><h2>ЦП</h2><b id="pCpu" style="color:var(--cpu)">—</b></div>
+      <canvas id="gCpu"></canvas>
+      <div class="cores" id="cores"></div>
+    </div>
+    <div class="card">
+      <div class="head"><h2>Память</h2><b id="pMem" style="color:var(--mem)">—</b></div>
+      <canvas id="gMem"></canvas>
+      <div class="bar" id="memBar"></div>
+      <div id="memInfo"></div>
+    </div>
+    <div class="card">
+      <div class="head"><h2>Графический процессор</h2><b id="pGpu" style="color:var(--gpu)">—</b></div>
+      <canvas id="gGpu"></canvas>
+      <div id="gpuInfo"></div>
+    </div>
+    <div class="card">
+      <div class="head"><h2>Сеть</h2><b id="pNet" style="color:var(--net);font-size:15px">—</b></div>
+      <canvas id="gNet"></canvas>
+      <div class="note">Сплошная линия: приём, бледная: отдача</div>
+    </div>
+    <div class="card">
+      <div class="head"><h2>Батарея</h2><b id="pBat" style="color:var(--bat)">—</b></div>
+      <canvas id="gBat"></canvas>
+      <div id="batInfo"></div>
+    </div>
+    <div class="card">
+      <div class="head"><h2>Накопитель и аптайм</h2></div>
+      <div class="bar" id="diskBar"></div>
+      <div id="diskInfo"></div>
+    </div>
+  </section>
+
+  <section class="tab" id="tab-temp">
+    <div class="card">
+      <div class="head"><h2>Состояние</h2><b id="tStatus" style="font-size:17px">—</b></div>
+      <div id="tHead" class="note"></div>
+    </div>
+    <div class="card">
+      <div class="head"><h2>Температуры, °C</h2></div>
+      <canvas id="gTemp"></canvas>
+      <div class="note"><span style="color:var(--hot)">● процессор</span> &nbsp; <span style="color:var(--net)">● корпус</span> &nbsp; <span style="color:var(--bat)">● батарея</span></div>
+      <div id="tempList"></div>
+    </div>
+    <div class="card">
+      <details id="zonesBox"><summary>Все датчики ядра</summary><div id="zones"></div></details>
+    </div>
+  </section>
+
+  <section class="tab" id="tab-info">
+    <div class="card"><div class="head"><h2>Устройство</h2></div><div id="device"></div></div>
+    <div class="card">
+      <div class="head"><h2>Как включить Shizuku</h2></div>
+      <ol>
+        <li>Установите Shizuku. Для Android 17 (One UI 9) нужна версия с его поддержкой, например форк thedjchi 13.7.0 с GitHub.</li>
+        <li>Настройки → Сведения о телефоне → Сведения о ПО → 7 раз нажмите «Номер сборки».</li>
+        <li>Параметры разработчика → включите «Отладка по Wi-Fi».</li>
+        <li>В Shizuku выберите сопряжение (Pairing), а в настройках отладки нажмите «Подключить по коду» и введите код в уведомлении Shizuku.</li>
+        <li>Вернитесь в Shizuku, нажмите Start, затем откройте это приложение и разрешите доступ.</li>
+      </ol>
+      <div class="note">После перезагрузки телефона Shizuku нужно запустить снова.</div>
+    </div>
+    <div class="card">
+      <div class="head"><h2>Что означают цифры</h2></div>
+      <div class="note">ЦП процесса: доля от всех ядер, 100% это все ядра на максимуме занятости.</div>
+      <div class="note">Память процесса: RSS. В неё входят общие библиотеки, поэтому сумма по приложениям больше реально занятой памяти. Точнее (PSS) показывает кнопка «Подробно».</div>
+      <div class="note">Загрузку ГП и часть датчиков прошивка может не отдавать без root. Тогда вместо числа стоит прочерк.</div>
+    </div>
+  </section>
+</main>
+<nav>
+  <button data-tab="procs" class="on">Процессы</button>
+  <button data-tab="perf">Производи&shy;тельность</button>
+  <button data-tab="temp">Нагрев</button>
+  <button data-tab="info">Сведения</button>
+</nav>
+<div id="modal"><div class="box"><div id="mTitle" style="font-weight:600"></div><pre id="mText"></pre><div class="btns" id="mBtns"></div></div></div>
+<div id="toast"></div>
+
+<script>
+'use strict';
+const N = window.Native || null;
+const HIST = 60;
+const $ = id => document.getElementById(id);
+const hist = {cpu:[], mem:[], gpu:[], rx:[], tx:[], power:[], socT:[], skinT:[], batT:[], cores:[]};
+let snap = null, now = null, tab = 'procs', sortKey = 'cpu', query = '', expanded = null, paused = false, netPrev = null;
+const appCache = new Map(), iconCache = new Map(), iconQueue = [], rows = new Map(), coreEls = [];
+const open = {apps: true, system: true, native: false};
+const SECTIONS = [['apps', 'Приложения'], ['system', 'Системные службы Android'], ['native', 'Системные процессы']];
+
+/* ---------- форматирование ---------- */
+const dec = (v, d = 1) => v.toFixed(d).replace('.', ',');
+const pct = v => v == null ? '—' : (v < 10 ? dec(v) : Math.round(v)) + '%';
+const deg = v => v == null ? '—' : dec(v) + '°';
+function bytes(n) {
+  if (n == null) return '—';
+  if (n >= 1073741824) return dec(n / 1073741824, n >= 10737418240 ? 1 : 2) + ' ГБ';
+  if (n >= 1048576) return Math.round(n / 1048576) + ' МБ';
+  return Math.round(n / 1024) + ' КБ';
+}
+function duration(ms) {
+  const m = Math.floor(ms / 60000), d = Math.floor(m / 1440), h = Math.floor(m / 60) % 24;
+  return (d ? d + ' д ' : '') + h + ' ч ' + m % 60 + ' мин';
+}
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+function setText(e, t) { if (e.textContent !== t) e.textContent = t; }
+function kv(box, pairs) {
+  box.textContent = '';
+  for (const [k, v] of pairs) {
+    const r = el('div', 'kv');
+    r.append(el('span', '', k), el('span', '', v));
+    box.append(r);
+  }
+}
+
+/* ---------- приём данных ---------- */
+function push(a, v) { a.push(v); if (a.length > HIST) a.shift(); }
+
+function derive(s) {
+  const a = s.app, y = s.sys, d = {};
+  d.ready = s.state === 'ready';
+  d.cpu = y.cpu.total;
+  d.memTotal = y.mem ? y.mem.total : a.ramTotal;
+  d.memAvail = y.mem ? y.mem.available : a.ramAvailable;
+  d.memUsed = d.memTotal - d.memAvail;
+  d.memPct = 100 * d.memUsed / d.memTotal;
+  d.gpu = y.gpu.load;
+  d.temps = y.thermal ? y.thermal.temps : [];
+  const maxOf = type => {
+    const v = d.temps.filter(t => t[1] === type).map(t => t[2]);
+    return v.length ? Math.max(...v) : null;
+  };
+  d.socT = maxOf(0);
+  d.gpuT = maxOf(1);
+  d.skinT = maxOf(3);
+  d.batT = a.batteryTemp != null ? a.batteryTemp : maxOf(2);
+  d.status = y.thermal && y.thermal.status != null ? y.thermal.status : a.thermalStatus;
+  d.watts = a.batteryMa != null && a.batteryMv ? Math.abs(a.batteryMa) * a.batteryMv / 1e6 : null;
+  d.rx = d.tx = null;
+  if (netPrev && a.rx >= 0 && a.time > netPrev.time) {
+    const sec = (a.time - netPrev.time) / 1000;
+    d.rx = Math.max(0, a.rx - netPrev.rx) / sec;
+    d.tx = Math.max(0, a.tx - netPrev.tx) / sec;
+  }
+  netPrev = {time: a.time, rx: a.rx, tx: a.tx};
+  return d;
+}
+
+window.onSnapshot = s => {
+  if (paused) return;
+  snap = s;
+  now = derive(s);
+  push(hist.cpu, now.cpu); push(hist.mem, now.memPct); push(hist.gpu, now.gpu);
+  push(hist.rx, now.rx); push(hist.tx, now.tx); push(hist.power, now.watts);
+  push(hist.socT, now.socT); push(hist.skinT, now.skinT); push(hist.batT, now.batT);
+  s.sys.cpu.cores.forEach((c, i) => push(hist.cores[i] || (hist.cores[i] = []), c.load));
+  render();
+};
+
+/* ---------- графики ---------- */
+function graph(cv, series, max, min = 0) {
+  const w = cv.clientWidth, h = cv.clientHeight, dpr = window.devicePixelRatio || 1;
+  if (!w) return;
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+    cv.width = Math.round(w * dpr);
+    cv.height = Math.round(h * dpr);
+  }
+  const g = cv.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, h);
+  g.strokeStyle = '#353535';
+  g.lineWidth = 1;
+  g.beginPath();
+  for (let i = 1; i < 4; i++) { g.moveTo(0, h * i / 4); g.lineTo(w, h * i / 4); }
+  for (let i = 1; i < 6; i++) { g.moveTo(w * i / 6, 0); g.lineTo(w * i / 6, h); }
+  g.stroke();
+  for (const {data, color, faint} of series) {
+    const step = w / (HIST - 1);
+    let seg = [];
+    const flush = () => {
+      if (seg.length > 1) {
+        g.beginPath();
+        seg.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y));
+        g.strokeStyle = color;
+        g.lineWidth = 1.5;
+        g.globalAlpha = faint ? .45 : 1;
+        g.stroke();
+        if (!faint && series.length < 3) {
+          g.lineTo(seg[seg.length - 1][0], h);
+          g.lineTo(seg[0][0], h);
+          g.fillStyle = color;
+          g.globalAlpha = .14;
+          g.fill();
+        }
+        g.globalAlpha = 1;
+      }
+      seg = [];
+    };
+    data.forEach((v, i) => {
+      if (v == null) return flush();
+      const y = h - Math.max(0, Math.min(1, (v - min) / (max - min))) * (h - 2) - 1;
+      seg.push([w - (data.length - 1 - i) * step, y]);
+    });
+    flush();
+  }
+}
+const peak = (arr, floor) => Math.max(floor, ...arr.filter(v => v != null)) * 1.15;
+
+/* ---------- общие элементы ---------- */
+const BANNERS = {
+  absent: ['Shizuku не установлен. Без него Android не показывает приложению процессы и загрузку ЦП.', 'Как настроить', () => showTab('info')],
+  stopped: ['Shizuku не запущен. Откройте его и нажмите Start.', 'Открыть Shizuku', () => N && N.openShizuku()],
+  permission: ['Разрешите диспетчеру доступ к Shizuku.', 'Разрешить', () => N && N.requestPermission()],
+  connecting: ['Подключаюсь к службе Shizuku… Если это надолго, перезапустите Shizuku и приложение.'],
+  old: ['Версия Shizuku слишком старая, обновите её.']
+};
+let bannerState = null;
+function renderBanner() {
+  $('dot').classList.toggle('ok', now.ready);
+  if (bannerState === snap.state) return;
+  bannerState = snap.state;
+  const b = $('banner'), info = BANNERS[snap.state];
+  b.style.display = info ? 'block' : 'none';
+  b.textContent = '';
+  if (!info) return;
+  b.append(el('p', '', info[0]));
+  if (info[1]) {
+    const btn = el('button', '', info[1]);
+    btn.onclick = info[2];
+    b.append(btn);
+  }
+}
+
+/* ---------- процессы ---------- */
+function appFor(uid, name) {
+  const base = name.split(':')[0];
+  if (uid < 1000 || (uid % 100000 < 10000 && !base.includes('.'))) return null;
+  const key = uid + '|' + base;
+  if (!appCache.has(key)) {
+    let info = null;
+    try { info = N ? JSON.parse(N.getApp(uid, name)) : null; } catch (e) { info = null; }
+    appCache.set(key, info);
+  }
+  return appCache.get(key);
+}
+
+function buildGroups() {
+  const groups = new Map();
+  for (const [pid, uid, ppid, name, state, cpu, rss, threads] of snap.sys.procs || []) {
+    const app = appFor(uid, name);
+    let key, title, section;
+    if (app) {
+      key = app.pkg;
+      title = app.label;
+      section = !app.system || app.launch ? 'apps' : 'system';
+    } else if (name[0] === '[' && (pid === 2 || ppid === 2)) {
+      key = '~kernel'; title = 'Потоки ядра Linux'; section = 'native';
+    } else {
+      title = name[0] === '/' ? name.split('/').pop() : name;
+      key = '~' + title; section = 'native';
+    }
+    let g = groups.get(key);
+    if (!g) groups.set(key, g = {key, title, section, app, cpu: 0, rss: 0, list: []});
+    g.cpu += cpu;
+    g.rss += rss;
+    g.list.push({pid, uid, name, state, cpu, rss, threads});
+  }
+  return [...groups.values()];
+}
+
+function icon(img, pkg) {
+  if (iconCache.has(pkg)) { img.src = iconCache.get(pkg); return; }
+  iconQueue.push([img, pkg]);
+  if (iconQueue.length === 1) setTimeout(loadIcons, 0);
+}
+function loadIcons() {
+  // по несколько за раз, чтобы прокрутка не дёргалась
+  for (let i = 0; i < 6 && iconQueue.length; i++) {
+    const [img, pkg] = iconQueue.shift();
+    if (!iconCache.has(pkg)) iconCache.set(pkg, N ? N.getIcon(pkg) : '');
+    img.src = iconCache.get(pkg);
+  }
+  if (iconQueue.length) setTimeout(loadIcons, 16);
+}
+
+function makeRow(g) {
+  const item = el('div', 'item'), row = el('div', 'row');
+  let pic;
+  if (g.app) { pic = el('img'); pic.alt = ''; icon(pic, g.app.pkg); }
+  else pic = el('div', 'noicon', '⚙');
+  const name = el('div', 'name'), title = el('div'), sub = el('small');
+  name.append(title, sub);
+  const cpu = el('div', 'val'), mem = el('div', 'val');
+  row.append(pic, name, cpu, mem);
+  item.append(row);
+  row.onclick = () => { expanded = expanded === g.key ? null : g.key; renderProcs(); };
+  return {item, title, sub, cpu, mem, details: null, procRows: new Map(), group: g};
+}
+
+const STATES = {R: 'выполняется', S: 'спит', D: 'ждёт ввода-вывода', Z: 'зомби', T: 'остановлен', I: 'простаивает'};
+
+function makeDetails(r) {
+  const d = el('div', 'details'), actions = el('div', 'actions'), app = r.group.app;
+  if (app) {
+    const stop = el('button', 'danger', 'Снять задачу');
+    stop.disabled = !!app.critical;
+    stop.onclick = () => askStop(r.group);
+    const info = el('button', '', 'О приложении');
+    info.onclick = () => N && N.openAppSettings(app.pkg);
+    actions.append(stop, info);
+    d.append(actions, el('div', 'note', app.pkg + (app.critical ? ' · критичный компонент, останавливать нельзя' : '')));
+  }
+  d.list = el('div');
+  d.append(d.list);
+  return d;
+}
+
+function updateDetails(r) {
+  const gpu = snap.sys.gpuMem ? snap.sys.gpuMem.procs : {};
+  const list = [...r.group.list].sort((a, b) => b.rss - a.rss).slice(0, 80);
+  const alive = new Set(list.map(p => p.pid));
+  for (const [pid, p] of r.procRows) if (!alive.has(pid)) { p.row.remove(); r.procRows.delete(pid); }
+  for (const p of list) {
+    let v = r.procRows.get(p.pid);
+    if (!v) {
+      const row = el('div', 'proc'), text = el('div'), p1 = el('div', 'p1'), p2 = el('div', 'p2');
+      const btn = el('button', '', 'Подробно');
+      btn.onclick = () => showDetails(p.pid, p.name);
+      text.append(p1, p2);
+      row.append(text, btn);
+      r.details.list.append(row);
+      r.procRows.set(p.pid, v = {row, p1, p2});
+    }
+    setText(v.p1, p.name);
+    setText(v.p2, `PID ${p.pid} · ЦП ${pct(p.cpu)} · ${bytes(p.rss)} · потоков ${p.threads} · ${STATES[p.state] || p.state}` +
+      (gpu[p.pid] ? ` · ГП ${bytes(gpu[p.pid])}` : ''));
+  }
+}
+
+const sectionEls = {};
+function sectionEl(id) {
+  if (!sectionEls[id]) {
+    const head = el('div', 'sec'), title = el('span'), arrow = el('span'), body = el('div');
+    head.append(title, arrow);
+    head.onclick = () => { open[id] = !open[id]; renderProcs(); };
+    $('procs').append(head, body);
+    sectionEls[id] = {head, title, arrow, body};
+  }
+  return sectionEls[id];
+}
+
+let emptyNote = null;
+function renderProcs() {
+  if (!snap) return;
+  setText($('cCpu'), pct(now.cpu));
+  setText($('cMem'), pct(now.memPct));
+  setText($('cGpu'), pct(now.gpu));
+  setText($('cTempName'), now.socT != null ? 'Процессор' : 'Батарея');
+  setText($('cTemp'), deg(now.socT != null ? now.socT : now.batT));
+
+  if (!emptyNote) { emptyNote = el('div', 'note'); $('procs').append(emptyNote); }
+  const hasProcs = !!snap.sys.procs;
+  emptyNote.style.display = hasProcs ? 'none' : 'block';
+  setText(emptyNote, 'Список процессов появится после подключения Shizuku.');
+
+  const groups = hasProcs ? buildGroups() : [];
+  const compare = {
+    cpu: (a, b) => b.cpu - a.cpu || b.rss - a.rss,
+    mem: (a, b) => b.rss - a.rss,
+    name: (a, b) => a.title.localeCompare(b.title, 'ru')
+  }[sortKey];
+  const q = query.toLowerCase();
+  const shown = new Set();
+
+  for (const [id, label] of SECTIONS) {
+    const s = sectionEl(id);
+    let list = groups.filter(g => g.section === id &&
+      (!q || g.title.toLowerCase().includes(q) || g.key.toLowerCase().includes(q)));
+    s.head.style.display = hasProcs ? 'flex' : 'none';
+    setText(s.title, `${label} (${list.length})`);
+    const visible = open[id] || !!q;
+    setText(s.arrow, visible ? '▾' : '▸');
+    if (!visible) list = [];
+
+    // пока раскрыта карточка, порядок не меняем, чтобы она не уезжала из-под пальца
+    if (expanded && s.body.children.length) {
+      const order = new Map([...s.body.children].map((c, i) => [c.dataset.key, i]));
+      list.sort((a, b) => (order.has(a.key) ? order.get(a.key) : 1e9) - (order.has(b.key) ? order.get(b.key) : 1e9));
+    } else {
+      list.sort(compare);
+    }
+
+    list.forEach((g, i) => {
+      let r = rows.get(g.key);
+      if (!r) { r = makeRow(g); r.item.dataset.key = g.key; rows.set(g.key, r); }
+      r.group = g;
+      shown.add(g.key);
+      setText(r.title, g.title);
+      setText(r.sub, g.list.length > 1 ? `процессов: ${g.list.length}` : `PID ${g.list[0].pid}`);
+      setText(r.cpu, pct(g.cpu));
+      setText(r.mem, bytes(g.rss));
+      r.cpu.style.background = `rgba(232,168,60,${Math.min(.55, g.cpu / 40)})`;
+      r.mem.style.background = `rgba(185,140,255,${Math.min(.4, g.rss / 2684354560)})`;
+      if (expanded === g.key) {
+        if (!r.details) { r.details = makeDetails(r); r.item.append(r.details); }
+        updateDetails(r);
+      } else if (r.details) {
+        r.details.remove();
+        r.details = null;
+        r.procRows.clear();
+      }
+      if (s.body.children[i] !== r.item) s.body.insertBefore(r.item, s.body.children[i] || null);
+    });
+  }
+  for (const [key, r] of rows) if (!shown.has(key)) { r.item.remove(); rows.delete(key); }
+  if (expanded && !shown.has(expanded)) expanded = null;
+}
+
+/* ---------- производительность ---------- */
+function renderPerf() {
+  const a = snap.app, y = snap.sys, d = now;
+  setText($('pCpu'), pct(d.cpu));
+  graph($('gCpu'), [{data: hist.cpu, color: '#60cdff'}], 100);
+  y.cpu.cores.forEach((c, i) => {
+    if (!coreEls[i]) {
+      const box = el('div', 'core'), cv = el('canvas'), t = el('small');
+      box.append(cv, t);
+      $('cores').append(box);
+      coreEls[i] = {cv, t};
+    }
+    graph(coreEls[i].cv, [{data: hist.cores[i], color: '#60cdff'}], 100);
+    const freq = c.freq ? dec(c.freq / 1e6, 2) + ' ГГц' : '—';
+    setText(coreEls[i].t, `${i}: ${c.online ? (c.load == null ? '' : Math.round(c.load) + '% · ') + freq : 'выключено'}`);
+  });
+
+  setText($('pMem'), `${bytes(d.memUsed)} / ${bytes(d.memTotal)}`);
+  $('pMem').style.fontSize = '17px';
+  graph($('gMem'), [{data: hist.mem, color: '#b98cff'}], 100);
+  const m = y.mem, cache = m ? Math.min(m.cached + m.buffers, d.memAvail) : 0;
+  $('memBar').innerHTML = `<i style="width:${100 * d.memUsed / d.memTotal}%;background:#b98cff"></i>` +
+    `<i style="width:${100 * cache / d.memTotal}%;background:#665090"></i>`;
+  const mem = [['Занято', bytes(d.memUsed) + ' (' + pct(d.memPct) + ')'], ['Доступно', bytes(d.memAvail)]];
+  if (m) {
+    mem.push(['Кэш', bytes(m.cached + m.buffers)], ['Свободно полностью', bytes(m.free)]);
+    if (m.swapTotal) mem.push(['Своп (zram, RAM Plus)', `${bytes(m.swapTotal - m.swapFree)} из ${bytes(m.swapTotal)}`]);
+  }
+  kv($('memInfo'), mem);
+
+  const g = y.gpu;
+  setText($('pGpu'), pct(g.load));
+  graph($('gGpu'), [{data: hist.gpu, color: '#6ccb5f'}], 100);
+  const gpu = [['Модель', g.model || '—'], ['Частота', g.mhz ? `${g.mhz} МГц` + (g.maxMhz ? ` из ${g.maxMhz}` : '') : '—'],
+    ['Температура', deg(d.gpuT)], ['Память ГП (все процессы)', y.gpuMem ? bytes(y.gpuMem.total) : '—'],
+    ['Источник загрузки', g.source || 'прошивка не отдаёт загрузку ГП']];
+  kv($('gpuInfo'), gpu);
+
+  setText($('pNet'), d.rx == null ? '—' : `↓ ${bytes(d.rx)}/с  ↑ ${bytes(d.tx)}/с`);
+  const netMax = peak(hist.rx.concat(hist.tx), 102400);
+  graph($('gNet'), [{data: hist.rx, color: '#e8a85c'}, {data: hist.tx, color: '#e8a85c', faint: true}], netMax);
+
+  setText($('pBat'), d.watts == null ? '—' : dec(d.watts, 2) + ' Вт');
+  graph($('gBat'), [{data: hist.power, color: '#f5d15c'}], peak(hist.power, 3));
+  kv($('batInfo'), [['Заряд', a.batteryLevel != null ? a.batteryLevel + '%' : '—'],
+    ['Режим', a.charging ? 'зарядка' : 'разряд'],
+    ['Ток', a.batteryMa != null ? Math.round(Math.abs(a.batteryMa)) + ' мА' : '—'],
+    ['Напряжение', a.batteryMv ? dec(a.batteryMv / 1000, 2) + ' В' : '—'],
+    ['Температура', deg(d.batT)]]);
+
+  $('diskBar').innerHTML = `<i style="width:${100 * (a.diskTotal - a.diskFree) / a.diskTotal}%;background:#60cdff"></i>`;
+  kv($('diskInfo'), [['Память телефона', `занято ${bytes(a.diskTotal - a.diskFree)} из ${bytes(a.diskTotal)}`],
+    ['Свободно', bytes(a.diskFree)], ['С момента включения', duration(a.uptime)], ['Из них не спал', duration(a.awake)]]);
+}
+
+/* ---------- нагрев ---------- */
+const STATUS = ['Нормально', 'Лёгкий нагрев', 'Умеренный нагрев', 'Сильный троттлинг', 'Критический', 'Аварийный', 'Выключение'];
+const TYPES = ['Процессор', 'ГП', 'Батарея', 'Корпус', 'USB-порт', 'Усилитель связи', 'BCL напряжение', 'BCL ток', 'BCL заряд', 'NPU', 'TPU', 'Дисплей', 'Модем', 'SoC'];
+function renderTemp() {
+  const d = now, st = $('tStatus');
+  setText(st, d.status == null ? '—' : STATUS[d.status] || String(d.status));
+  st.style.color = d.status >= 3 ? 'var(--hot)' : d.status >= 1 ? 'var(--net)' : 'var(--gpu)';
+  setText($('tHead'), snap.app.headroom != null
+    ? `Тепловая нагрузка: ${Math.round(snap.app.headroom * 100)}% от порога сильного троттлинга` : '');
+  graph($('gTemp'), [{data: hist.socT, color: '#ff7b6b'}, {data: hist.skinT, color: '#e8a85c'}, {data: hist.batT, color: '#f5d15c'}],
+    peak(hist.socT.concat(hist.skinT, hist.batT), 50), 20);
+  const list = d.temps.map(t => [`${t[0]} · ${TYPES[t[1]] || 'датчик'}`, deg(t[2]) + (t[3] ? ' · ' + (STATUS[t[3]] || t[3]) : '')]);
+  kv($('tempList'), list.length ? list : [['Батарея', deg(d.batT)]]);
+  if ($('zonesBox').open) {
+    const zones = [...snap.sys.zones].sort((x, y) => y[1] - x[1]);
+    kv($('zones'), zones.length ? zones.map(z => [z[0], deg(z[1])]) : [['Датчики недоступны', '']]);
+  }
+}
+
+/* ---------- сведения ---------- */
+let device = null;
+function renderInfo() {
+  if (!device) { try { device = JSON.parse(N.deviceInfo()); } catch (e) { device = {}; } }
+  kv($('device'), [['Модель', device.model || '—'], ['Процессор', device.soc || device.hardware || '—'],
+    ['Android', device.android || '—'], ['Ядер ЦП', String(snap.sys.cpu.cores.length)],
+    ['Shizuku', now.ready ? 'подключён' : 'не подключён']]);
+}
+
+function render() {
+  if (!snap) return;
+  renderBanner();
+  ({procs: renderProcs, perf: renderPerf, temp: renderTemp, info: renderInfo})[tab]();
+}
+
+/* ---------- окна ---------- */
+function modal(title, text, buttons, plain) {
+  setText($('mTitle'), title);
+  $('mText').textContent = text;
+  $('mText').className = plain ? 'plain' : '';
+  const box = $('mBtns');
+  box.textContent = '';
+  for (const [label, cls, action] of buttons) {
+    const b = el('button', cls, label);
+    b.onclick = () => { $('modal').style.display = 'none'; if (action) action(); };
+    box.append(b);
+  }
+  $('modal').style.display = 'flex';
+}
+let toastTimer = 0;
+function toast(text) {
+  setText($('toast'), text);
+  $('toast').style.display = 'block';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $('toast').style.display = 'none', 3500);
+}
+function askStop(g) {
+  modal(`Остановить «${g.title}»?`,
+    'Приложение закроется полностью. Уведомления, будильники и фоновые задачи от него не будут приходить, пока вы не откроете его снова. Несохранённые данные могут пропасть.',
+    [['Отмена', ''], ['Снять задачу', 'danger', () => {
+      const error = N ? N.forceStop(g.app.pkg) : '';
+      expanded = null;
+      toast(error || `«${g.title}» остановлено`);
+    }]], true);
+}
+function showDetails(pid, name) {
+  modal(name, 'Загрузка…', [['Закрыть', '']]);
+  setTimeout(() => { $('mText').textContent = (N && N.details(pid)) || 'Нет данных'; }, 50);
+}
+
+/* ---------- управление ---------- */
+function showTab(name) {
+  tab = name;
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.id === 'tab-' + name));
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === name));
+  $('main').scrollTop = 0;
+  render();
+}
+window.onBack = () => {
+  if ($('modal').style.display === 'flex') { $('modal').style.display = 'none'; return true; }
+  if (tab !== 'procs') { showTab('procs'); return true; }
+  if (expanded) { expanded = null; renderProcs(); return true; }
+  return false;
+};
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => showTab(b.dataset.tab));
+document.querySelectorAll('[data-sort]').forEach(b => b.onclick = () => {
+  sortKey = b.dataset.sort;
+  expanded = null;
+  document.querySelectorAll('[data-sort]').forEach(x => x.classList.toggle('on', x === b));
+  renderProcs();
+});
+$('search').oninput = e => { query = e.target.value.trim(); expanded = null; renderProcs(); };
+$('zonesBox').ontoggle = () => snap && renderTemp();
+$('pause').onclick = () => {
+  paused = !paused;
+  setText($('pause'), paused ? 'Пуск' : 'Пауза');
+  $('pause').classList.toggle('on', paused);
+  if (N) N.setPaused(paused);
+};
+$('interval').onchange = e => {
+  try { localStorage.setItem('interval', e.target.value); } catch (x) {}
+  if (N) N.setInterval(+e.target.value);
+};
+try {
+  const saved = localStorage.getItem('interval');
+  if (saved) { $('interval').value = saved; if (N) N.setInterval(+saved); }
+} catch (x) {}
+</script>
+</body>
+</html>
