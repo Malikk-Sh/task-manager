@@ -63,8 +63,14 @@ public class CollectorTest {
         root = new File(System.getProperty("java.io.tmpdir"), "fake-" + System.nanoTime());
         put("sys/kernel/gpu/gpu_busy", "37 %");
         put("sys/kernel/gpu/gpu_clock", "1095");
+        Collector local = new Collector(root.getPath(), 4096, 100, false);
+        contains(local.snapshot(), "\"zones\":[]");
         put("sys/class/thermal/thermal_zone0/type", "G3D");
         put("sys/class/thermal/thermal_zone0/temp", "47500");
+        // В базовом режиме не опрашиваем недоступный каталог повторно.
+        // Привилегированный сборщик ниже всё равно увидит датчик G3D.
+        contains(local.snapshot(), "\"zones\":[]");
+        contains(new Collector(root.getPath(), 4096, 100, false).snapshot(), "[\"G3D\",47.5]");
         put("sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq", "1950000");
         put("sys/devices/system/cpu/cpu1/online", "0");
         put("proc/meminfo", "MemTotal: 1000 kB\nMemAvailable: 400 kB\n");

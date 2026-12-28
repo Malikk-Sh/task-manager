@@ -36,6 +36,7 @@ public class Collector {
     private long gpuMemAt;
     private String gpuMemJson = "null";
     private GpuPaths gpuPaths;
+    private boolean localZonesUnavailable;
 
     private static final class Proc {
         long start;
@@ -365,7 +366,10 @@ public class Collector {
 
     private void appendZones(StringBuilder sb) {
         sb.append('[');
-        String[] zones = new File(root + "/sys/class/thermal").list();
+        // На некоторых прошивках SELinux закрывает каталог для обычного приложения.
+        // Запоминаем отказ до перезапуска. У службы Shizuku свой экземпляр Collector.
+        String[] zones = localZonesUnavailable ? null : new File(root + "/sys/class/thermal").list();
+        if (!privileged && zones == null) localZonesUnavailable = true;
         boolean first = true;
         if (zones != null) {
             for (String z : zones) {
