@@ -32,7 +32,8 @@ public class ShellService extends Binder {
             "com.samsung.android.incallui",
             "com.sec.android.app.launcher",
             "moe.shizuku.privileged.api",
-            "dev.malikk.taskmanager"));
+            "dev.malikk.taskmanager",
+            "dev.malikk.taskmanager.preview"));
 
     private final Collector collector = new Collector("",
             Os.sysconf(OsConstants._SC_PAGESIZE), Os.sysconf(OsConstants._SC_CLK_TCK), true);
@@ -56,8 +57,12 @@ public class ShellService extends Binder {
         }
         if (code == TX_DETAILS) {
             int pid = data.readInt();
+            if (pid <= 0) {
+                reply.writeString("Некорректный PID");
+                return true;
+            }
             String out = Collector.command("dumpsys", "meminfo", Integer.toString(pid));
-            if (out == null) out = "";
+            if (out == null) out = "Не удалось получить данные о памяти. Повторите запрос.";
             reply.writeString(out.length() > 20000 ? out.substring(0, 20000) : out);
             return true;
         }
@@ -68,8 +73,10 @@ public class ShellService extends Binder {
     private String forceStop(String pkg) {
         if (pkg == null || !pkg.matches("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")) return "Некорректное имя пакета";
         if (CRITICAL.contains(pkg)) return "Это критичный системный компонент, останавливать его нельзя";
-        String out = Collector.command("am", "force-stop", pkg);
-        if (out == null) return "Не удалось запустить команду am";
+        // Не затрагиваем другие профили с тем же пакетом.
+        String user = Integer.toString(Binder.getCallingUid() / 100000);
+        String out = Collector.command("am", "force-stop", "--user", user, pkg);
+        if (out == null) return "Не удалось подтвердить остановку приложения";
         return out.trim();
     }
 }

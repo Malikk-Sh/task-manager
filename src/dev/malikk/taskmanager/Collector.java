@@ -11,6 +11,8 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Timer;
+import java.util.TimerTask;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -139,7 +141,7 @@ public class Collector {
             String[] p = line.split("[:\\s]+");
             if (p.length >= 2) m.put(p[0], parseLong(p[1], 0) * 1024);
         }
-        if (m.isEmpty()) {
+        if (!m.containsKey("MemTotal") || m.get("MemTotal") <= 0 || !m.containsKey("MemAvailable")) {
             sb.append("null");
             return;
         }
@@ -196,7 +198,7 @@ public class Collector {
                     p.name = processName(base, stat.substring(open + 1, close));
                     p.uid = readUid(base);
                 }
-                double cpu = 0;
+                Double cpu = null;
                 if (!fresh && seconds > 0) {
                     cpu = 100.0 * (ticks - p.ticks) / clockTicks / seconds / cores;
                     cpu = Math.max(0, Math.min(100, cpu));
@@ -450,22 +452,38 @@ public class Collector {
 
     // ---------------------------------------------------------------- Утилиты
 
-    /** Запускает команду без оболочки и возвращает её вывод, null при ошибке. */
+    // У старого android.jar нет Process.waitFor(timeout). Ограничиваем и чтение
+    // stdout: dumpsys может зависнуть ещё до возврата из readStream.
+    private static class Watchdog {
+        static final Timer TIMER = new Timer("command-timeout", true);
+    }
+
     static String command(String... args) {
-        Process process = null;
+        return command(5000, args);
+    }
+
+    static String command(long timeoutMs, String... args) {
         try {
-            process = new ProcessBuilder(args).redirectErrorStream(true).start();
-            process.getOutputStream().close();
-            String out = readStream(process.getInputStream(), 512 * 1024);
-            process.waitFor();
-            return out;
+            final Process process = new ProcessBuilder(args).redirectErrorStream(true).start();
+            TimerTask timeout = new TimerTask() {
+                @Override public void run() { process.destroy(); }
+            };
+            try {
+                Watchdog.TIMER.schedule(timeout, timeoutMs);
+                process.getOutputStream().close();
+                String out = readStream(process.getInputStream(), 512 * 1024);
+                int exit = process.waitFor();
+                if (!timeout.cancel() || (exit != 0 && out.trim().isEmpty())) return null;
+                return out;
+            } finally {
+                timeout.cancel();
+                process.destroy();
+            }
         } catch (IOException e) {
             return null;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return null;
-        } finally {
-            if (process != null) process.destroy();
         }
     }
 
@@ -475,7 +493,7 @@ public class Collector {
             java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
             int n;
             while ((n = in.read(buf)) > 0) {
-                if (out.size() < limit) out.write(buf, 0, n);
+                if (out.size() < limit) out.write(buf, 0, Math.min(n, limit - out.size()));
             }
             return out.toString("UTF-8");
         } finally {
@@ -511,8 +529,12 @@ public class Collector {
     }
 
     static String readFirst(String path) {
-        List<String> lines = readLines(path);
-        return lines.isEmpty() ? null : lines.get(0).trim();
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream(path), "UTF-8"), 512)) {
+            String line = r.readLine();
+            return line == null ? null : line.trim();
+        } catch (IOException | SecurityException ignored) {
+            return null;
+        }
     }
 
     private static long readLong(String path) {

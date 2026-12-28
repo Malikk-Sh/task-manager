@@ -38,10 +38,13 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
+import java.util.HashMap;
+import java.util.Map;
 
 import rikka.shizuku.Shizuku;
 
@@ -59,7 +62,9 @@ public class MainActivity extends Activity {
     private volatile int intervalMs = 2000;
     private volatile boolean paused;
     private volatile boolean visible;
-    private long bindStartedAt;
+    private volatile long bindStartedAt;
+    private volatile boolean destroyed;
+    private Map<String, JSONObject> apps = new HashMap<String, JSONObject>();
 
     private final ServiceConnection connection = new ServiceConnection() {
         @Override
@@ -103,13 +108,13 @@ public class MainActivity extends Activity {
     private final Runnable tick = new Runnable() {
         @Override
         public void run() {
-            if (!visible) return;
+            if (!visible || paused) return;
             try {
                 publish();
             } catch (Throwable t) {
                 Log.e(TAG, "snapshot failed", t);
             }
-            background.postDelayed(this, intervalMs);
+            if (visible && !paused) background.postDelayed(this, intervalMs);
         }
     };
 
@@ -122,13 +127,18 @@ public class MainActivity extends Activity {
         background = new Handler(thread.getLooper());
 
         web = new WebView(this);
-        web.setBackgroundColor(0xFF1C1C1C);
+        web.setBackgroundColor(0xFF101419);
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setAllowContentAccess(false);
         settings.setTextZoom(100);
         web.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                refreshNow();
+            }
+
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, String url) {
                 return true; // интерфейс локальный, переходить никуда не нужно
@@ -162,6 +172,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        destroyed = true;
         Shizuku.removeBinderReceivedListener(onBinder);
         Shizuku.removeBinderDeadListener(onBinderDead);
         Shizuku.removeRequestPermissionResultListener(onPermission);
@@ -187,10 +198,19 @@ public class MainActivity extends Activity {
         });
     }
 
+    // Только поток metrics планирует следующий снимок. Если запрос пришёл
+    // во время publish(), удаляем отложенный tick уже ПОСЛЕ его завершения.
+    private final Runnable reschedule = new Runnable() {
+        @Override public void run() {
+            background.removeCallbacks(tick);
+            if (visible && !paused) background.post(tick);
+        }
+    };
+
     private void refreshNow() {
-        if (background == null || !visible) return;
-        background.removeCallbacks(tick);
-        background.post(tick);
+        if (background == null || destroyed) return;
+        background.removeCallbacks(reschedule);
+        background.post(reschedule);
     }
 
     // ---------------------------------------------------------------- Shizuku
@@ -199,7 +219,7 @@ public class MainActivity extends Activity {
         return new Shizuku.UserServiceArgs(new ComponentName(getPackageName(), ShellService.class.getName()))
                 .daemon(false)
                 .processNameSuffix("shell")
-                .version(1);
+                .version(2);
     }
 
     private String shizukuState() {
@@ -270,13 +290,17 @@ public class MainActivity extends Activity {
         if (paused) return;
         String state = shizukuState();
         String system = "ready".equals(state) ? callShell(ShellService.TX_SNAPSHOT, null) : null;
-        if (system == null) system = local.snapshot();
+        if (system == null) {
+            if ("ready".equals(state)) state = "failed";
+            system = local.snapshot();
+        }
+        JSONObject labels = resolveApps(system);
         final String js = "window.onSnapshot && window.onSnapshot({\"state\":\"" + state + "\",\"app\":"
-                + appMetrics() + ",\"sys\":" + system + "})";
+                + appMetrics() + ",\"apps\":" + labels + ",\"sys\":" + system + "})";
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
-                if (visible) web.evaluateJavascript(js, null);
+                if (visible && !paused && !destroyed) web.evaluateJavascript(js, null);
             }
         });
     }
@@ -345,46 +369,106 @@ public class MainActivity extends Activity {
         return info == null || info.activityInfo == null ? "" : info.activityInfo.packageName;
     }
 
-    public class Bridge {
-        /** Приложение, которому принадлежит процесс, или "null". */
-        @JavascriptInterface
-        public String getApp(int uid, String processName) {
-            PackageManager pm = getPackageManager();
-            String pkg = processName;
-            int colon = pkg.indexOf(':');
-            if (colon > 0) pkg = pkg.substring(0, colon);
-
-            String[] ofUid = pm.getPackagesForUid(uid);
-            String chosen = null;
-            if (ofUid == null || ofUid.length == 0) {
-                // изолированные процессы (вкладки браузера, WebView): свой uid, пакет виден по имени
-                if (uid % 100000 >= 90000 && isInstalled(pkg)) chosen = pkg;
-            } else {
-                for (String candidate : ofUid) {
-                    if (candidate.equals(pkg)) chosen = candidate;
-                }
-                // процесс с нестандартным именем: для обычных приложений uid однозначен
-                if (chosen == null && uid % 100000 >= 10000) chosen = ofUid[0];
-            }
-            if (chosen == null) return "null";
-
+    /** Разрешаем имена на потоке метрик, без синхронных обращений из каждой строки WebView.
+     * Кэш живёт, пока процесс виден в соседних снимках. */
+    private JSONObject resolveApps(String system) throws JSONException {
+        JSONObject labels = new JSONObject();
+        JSONArray procs = new JSONObject(system).optJSONArray("procs");
+        if (procs == null) {
+            apps.clear();
+            return labels;
+        }
+        Map<String, JSONObject> current = new HashMap<String, JSONObject>();
+        String keyboard = defaultKeyboard(), launcher = defaultLauncher();
+        for (int i = 0; i < procs.length(); i++) {
+            JSONArray proc = procs.getJSONArray(i);
+            int uid = proc.getInt(1);
+            // Не связываем процессы другого профиля с приложениями этого пользователя.
+            if (uid < 1000 || uid / 100000 != android.os.Process.myUid() / 100000) continue;
+            String name = proc.getString(3);
+            int colon = name.indexOf(':');
+            if (colon > 0) name = name.substring(0, colon);
+            if (uid % 100000 < 10000 && !name.contains(".")) continue;
+            String key = uid + "|" + name;
+            if (current.containsKey(key)) continue;
+            JSONObject app;
             try {
-                ApplicationInfo info = pm.getApplicationInfo(chosen, 0);
-                JSONObject o = new JSONObject();
-                o.put("pkg", chosen);
-                o.put("label", String.valueOf(pm.getApplicationLabel(info)));
-                o.put("system", (info.flags & ApplicationInfo.FLAG_SYSTEM) != 0);
-                o.put("launch", pm.getLaunchIntentForPackage(chosen) != null);
-                o.put("critical", ShellService.CRITICAL.contains(chosen)
-                        || chosen.equals(defaultKeyboard()) || chosen.equals(defaultLauncher()));
-                return o.toString();
-            } catch (PackageManager.NameNotFoundException e) {
-                return "null";
-            } catch (JSONException e) {
-                return "null";
+                app = apps.containsKey(key) ? apps.get(key) : findApp(uid, name);
+            } catch (RuntimeException e) {
+                // Ошибка чтения одного пакета не должна прерывать весь снимок.
+                Log.w(TAG, "application lookup failed", e);
+                continue;
+            }
+            current.put(key, app);
+            if (app != null) {
+                String pkg = app.getString("pkg");
+                app.put("critical", ShellService.CRITICAL.contains(pkg)
+                        || pkg.equals(keyboard) || pkg.equals(launcher));
+                labels.put(key, app);
             }
         }
+        apps = current;
+        return labels;
+    }
 
+    private JSONObject findApp(int uid, String name) throws JSONException {
+        PackageManager pm = getPackageManager();
+        String[] packages = pm.getPackagesForUid(uid);
+        String chosen = null;
+        if (packages == null || packages.length == 0) {
+            if (uid % 100000 >= 90000 && isInstalled(name)) chosen = name;
+        } else {
+            for (String candidate : packages) {
+                if (candidate.equals(name)) chosen = candidate;
+            }
+            // При общем UID нельзя выбирать произвольный пакет для остановки.
+            if (chosen == null && packages.length == 1 && uid % 100000 >= 10000) chosen = packages[0];
+        }
+        if (chosen == null) return null;
+        try {
+            ApplicationInfo info = pm.getApplicationInfo(chosen, 0);
+            JSONObject o = new JSONObject();
+            o.put("pkg", chosen);
+            o.put("label", String.valueOf(pm.getApplicationLabel(info)));
+            o.put("system", (info.flags & ApplicationInfo.FLAG_SYSTEM) != 0);
+            o.put("launch", pm.getLaunchIntentForPackage(chosen) != null);
+            return o;
+        } catch (PackageManager.NameNotFoundException e) {
+            return null;
+        }
+    }
+
+    /** Ответ привязан к запросу: закрытое окно не должно перезаписать следующее. */
+    private void request(final int id, final int code, final Object arg) {
+        background.post(new Runnable() {
+            @Override public void run() {
+                if (destroyed) return;
+                String result = null;
+                try {
+                    if (code == ShellService.TX_FORCE_STOP &&
+                            (arg.equals(defaultKeyboard()) || arg.equals(defaultLauncher()))) {
+                        result = "Нельзя останавливать клавиатуру или главный экран";
+                    } else if ("ready".equals(shizukuState())) {
+                        result = callShell(code, arg);
+                    }
+                } catch (RuntimeException e) {
+                    Log.e(TAG, "request failed", e);
+                }
+                final StringBuilder js = new StringBuilder("window.onAction && window.onAction(");
+                js.append(id).append(',');
+                Collector.quote(js, result == null ? "Нет связи со службой Shizuku" : result);
+                js.append(')');
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        if (!destroyed) web.evaluateJavascript(js.toString(), null);
+                    }
+                });
+                if (code == ShellService.TX_FORCE_STOP) refreshNow();
+            }
+        });
+    }
+
+    public class Bridge {
         @JavascriptInterface
         public String getIcon(String pkg) {
             try {
@@ -428,7 +512,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void setPaused(boolean value) {
             paused = value;
-            if (!value) refreshNow();
+            refreshNow();
         }
 
         @JavascriptInterface
@@ -462,21 +546,14 @@ public class MainActivity extends Activity {
             startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", pkg, null)));
         }
 
-        /** @return пустая строка при успехе, иначе текст ошибки */
         @JavascriptInterface
-        public String forceStop(String pkg) {
-            if (pkg.equals(defaultKeyboard()) || pkg.equals(defaultLauncher())) {
-                return "Это ваша клавиатура или главный экран, останавливать их не стоит";
-            }
-            String result = callShell(ShellService.TX_FORCE_STOP, pkg);
-            refreshNow();
-            return result == null ? "Нет связи со службой Shizuku" : result;
+        public void forceStop(int id, String pkg) {
+            request(id, ShellService.TX_FORCE_STOP, pkg);
         }
 
         @JavascriptInterface
-        public String details(int pid) {
-            String result = callShell(ShellService.TX_DETAILS, pid);
-            return result == null ? "Нет связи со службой Shizuku" : result;
+        public void details(int id, int pid) {
+            request(id, ShellService.TX_DETAILS, pid);
         }
     }
 }

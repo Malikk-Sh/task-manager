@@ -11,6 +11,7 @@ public class CollectorTest {
     public static void main(String[] args) throws Exception {
         thermal();
         gpu();
+        commands();
         fakeDevice();
         // настоящий /proc этой машины: два снимка, чтобы появились проценты
         Collector real = new Collector("", 4096, 100, true);
@@ -19,6 +20,14 @@ public class CollectorTest {
         String json = real.snapshot();
         if (args.length > 0) write(new File(args[0]), json);
         System.out.println("OK");
+    }
+
+    private static void commands() {
+        equal(Collector.command("echo", "ok"), "ok\n");
+        equal(Collector.command("false"), null);
+        long start = System.nanoTime();
+        equal(Collector.command(100, "sleep", "5"), null);
+        if (System.nanoTime() - start > 3000000000L) throw new AssertionError("command timeout");
     }
 
     private static void thermal() {
@@ -67,7 +76,7 @@ public class CollectorTest {
         Collector c = new Collector(root.getPath(), 4096, 100, true);
         String first = c.snapshot();
         contains(first, "\"total\":null");
-        contains(first, "[77,10123,1,\"com.example.game\",\"S\",0.0,8192,5]");
+        contains(first, "[77,10123,1,\"com.example.game\",\"S\",null,8192,5]");
 
         put("proc/stat", "cpu 200 0 200 1000 0 0 0 0\ncpu0 200 0 200 1000 0 0 0 0\n");
         put("proc/77/stat", stat(1050));
@@ -80,6 +89,14 @@ public class CollectorTest {
         // 50 тиков = 0,5 с одного ядра из двух за ~0,5 с: около 50% всего процессора
         double cpu = Double.parseDouble(second.split("\"S\",")[1].split(",")[0]);
         if (cpu < 35 || cpu > 51) throw new AssertionError("process cpu " + cpu);
+
+        // PID переиспользован: нельзя приписывать новому процессу нагрузку старого.
+        put("proc/77/stat", stat(3000).replace("999 123456", "1001 123456"));
+        put("proc/77/cmdline", "com.other\0");
+        put("proc/meminfo", "MemTotal: 1000 kB\n");
+        String third = c.snapshot();
+        contains(third, "[77,10123,1,\"com.other\",\"S\",null,8192,5]");
+        contains(third, "\"mem\":null");
     }
 
     /** Строка /proc/pid/stat с именем, в котором есть пробел и скобки. */
